@@ -1,329 +1,257 @@
-# 🔍 SearchMind - AI Research Assistant v2.0
+# SearchMind — AI Research Assistant
 
-A modern, full-stack AI research assistant with real-time web search, user authentication, and persistent memory. Built with Next.js, FastAPI, and LangChain.
+A full-stack AI research assistant with real-time web search, JWT authentication, and persistent per-user conversation memory.
 
-![Python](https://img.shields.io/badge/Python-3.11-blue.svg)
-![Next.js](https://img.shields.io/badge/Next.js-15-black.svg)
-![FastAPI](https://img.shields.io/badge/FastAPI-Latest-green.svg)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-blue.svg)
+> Built with **Next.js 14 + FastAPI + LangChain + Groq + Tavily + SQLite**.
 
-## ✨ Features
+---
 
-### 🎨 Frontend (Next.js)
-- **Modern UI/UX** - Beautiful, responsive design with Tailwind CSS
-- **🌓 Dark/Light Mode** - Automatic theme switching with system preference
-- **🔐 User Authentication** - Secure registration and login
-- **💬 Real-time Chat** - Smooth, interactive conversation interface
-- **👤 Personalized Welcome** - Greets users by name
-- **📱 Fully Responsive** - Works on desktop, tablet, and mobile
+## Problem being solved
 
-### ⚡ Backend (FastAPI)
-- **🤖 AI Agent** - LangChain-powered intelligent assistant
-- **🔍 Web Search** - Real-time information via Tavily API
-- **💾 Persistent Memory** - SQLite-based conversation history
-- **🔒 JWT Authentication** - Secure token-based auth
-- **🚀 Fast API** - High-performance async endpoints
-- **📊 Session Management** - Multiple chat sessions per user
+Most AI chat assistants are stateless: they forget past conversations, cannot look up current information, and require no login. SearchMind solves three problems:
 
-## 🏗️ Architecture
+1. **No memory** — conversations are lost on refresh. SearchMind persists every message per user/session in SQLite.
+2. **Stale knowledge** — LLMs are trained on old data. SearchMind augments answers with live web search via Tavily.
+3. **No identity / access control** — anyone can use the chat anonymously. SearchMind requires registration and JWT-authenticated sessions.
+
+---
+
+## What it does
+
+| Area | Capability |
+|------|------------|
+| **🔐 Authentication** | Register, login, bcrypt password hashing, JWT sessions |
+| **💬 Chat** | Streamed AI responses with per-user conversation history |
+| **🔍 Web search** | Real-time lookup for current events, prices, and facts via Tavily |
+| **🧠 Memory** | Persistent context across sessions; resume past conversations |
+| **🌓 Theme** | Dark/light mode with system preference detection |
+| **📱 Responsive** | Mobile-friendly Next.js frontend |
+
+---
+
+## How it works
+
+### Architecture
+
+```mermaid
+flowchart TD
+    User[User Browser] <-->|HTTP / WebSocket| Frontend[Next.js Frontend<br/>localhost:3000]
+    Frontend <-->|REST API| Backend[FastAPI Backend<br/>localhost:8001]
+    Backend <-->|JWT verify| DB[(SQLite<br/>users.db / conversation_history.db)]
+    Backend -->|LangChain Agent| LLM[Groq LLM<br/>ChatGroq]
+    Backend -->|Search tool| Search[Tavily Search API]
+    Backend -->|Verify answer| Verify[Verify Response Agent<br/>Groq LLM]
+    Backend -->|Store messages| DB
+```
+
+### Request flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant F as Frontend (Next.js)
+    participant B as Backend (FastAPI)
+    participant A as LangChain Agent
+    participant G as Groq LLM
+    participant T as Tavily Search
+    participant V as Verify Agent
+    participant D as SQLite
+
+    U->>F: Type message + send
+    F->>B: POST /api/chat/query (Bearer token)
+    B->>D: Load recent conversation context
+    B->>A: invoke agent with context
+    A->>G: generate plan / answer
+    alt needs current info
+        A->>T: web search
+        T-->>A: search results
+    end
+    A-->>B: raw answer
+    B->>V: verify accuracy (Groq)
+    V-->>B: final answer
+    B->>D: save user + assistant messages
+    B-->>F: streamed response
+    F-->>U: render message
+```
+
+### Stack
+
+**Frontend**
+- Next.js 14 (App Router), React, TypeScript
+- Tailwind CSS, `next-themes` (dark/light), Lucide icons
+
+**Backend**
+- FastAPI, Uvicorn
+- LangChain + `langchain-groq` (Groq LLM)
+- Tavily Search (web search)
+- SQLite (users + conversations)
+- JWT (PyJWT) + bcrypt (password hashing)
+
+---
+
+## Project structure
 
 ```
 searchmind/
-├── frontend/              # Next.js + TypeScript
-│   ├── app/              # App router pages
-│   │   ├── page.tsx     # Main chat page
-│   │   ├── layout.tsx   # Root layout
-│   │   └── auth/        # Auth pages (login/register)
-│   ├── components/       # React components
-│   │   ├── Chat.tsx     # Main chat interface
-│   │   ├── ThemeProvider.tsx
-│   │   └── LoadingSpinner.tsx
-│   ├── context/         # React context
-│   │   └── AuthContext.tsx
-│   └── package.json
-│
-└── backend/              # FastAPI + Python
-    ├── api.py           # Main FastAPI application
-    ├── agent.py         # LangChain agent logic
-    ├── memory.py        # Conversation memory
-    ├── database.py      # User database
-    └── requirements.txt
+├── README.md
+├── QUICKSTART.md          # 5-minute setup guide
+├── DEPLOYMENT.md          # Production deployment guide
+├── PROJECT_SUMMARY.md     # Streamlit → Next.js/FastAPI migration notes
+├── start-dev.ps1          # Windows one-command dev startup
+├── .gitignore
+├── backend/
+│   ├── api.py             # FastAPI app, auth & chat routes
+│   ├── agent.py           # LangChain agent (Groq + Tavily + verify)
+│   ├── memory.py          # SQLite conversation memory
+│   ├── database.py        # User management (register/login)
+│   ├── requirements.txt   # Python dependencies
+│   ├── .env.example       # Backend env template
+│   ├── vercel.json        # Vercel config
+│   ├── runtime.txt
+│   └── test_agent.py      # Agent smoke test
+└── frontend/
+    ├── app/               # Next.js App Router
+    │   ├── page.tsx       # Chat page
+    │   ├── layout.tsx     # Root layout
+    │   └── auth/          # login & register pages
+    ├── components/        # Chat, ThemeProvider, LoadingSpinner
+    ├── context/           # AuthContext
+    ├── package.json
+    ├── tailwind.config.ts
+    ├── tsconfig.json
+    └── .env.local.example # Frontend env template
 ```
 
-## 🚀 Quick Start
+---
 
-### Prerequisites
+## Prerequisites
 
-- **Node.js** 18+ and npm
-- **Python** 3.11+
-- **Groq API Key** ([Get it here](https://console.groq.com))
-- **Tavily API Key** ([Get it here](https://tavily.com))
+- Python 3.11+
+- Node.js 18+
+- [Groq API key](https://console.groq.com)
+- [Tavily API key](https://tavily.com)
 
-### 1️⃣ Backend Setup
+---
+
+## Quick start
+
+### 1. Clone
+
+```bash
+git clone https://github.com/ymikenzy55/searchmind.git
+cd searchmind
+```
+
+### 2. Backend
 
 ```bash
 cd backend
-
-# Create virtual environment
 python -m venv .venv
-.venv\Scripts\activate  # Windows
-# source .venv/bin/activate  # Mac/Linux
-
-# Install dependencies
+# Windows:
+.venv\Scripts\activate
+# Mac/Linux:
+# source .venv/bin/activate
 pip install -r requirements.txt
-
-# Create .env file
-copy .env.example .env  # Windows
-# cp .env.example .env  # Mac/Linux
-
-# Edit .env and add your API keys
+copy .env.example .env   # Windows (cp .env.example .env on Mac/Linux)
 ```
 
-**backend/.env:**
+Edit `backend/.env`:
+
 ```env
-GROQ_API_KEY=your_groq_api_key_here
-TAVILY_API_KEY=your_tavily_api_key_here
+GROQ_API_KEY=gsk_your_groq_key
+TAVILY_API_KEY=tvly_your_tavily_key
 CREATOR_NAME=YourName
-JWT_SECRET_KEY=your-secret-jwt-key-change-in-production
+JWT_SECRET_KEY=change-me-to-a-strong-random-string
 ```
 
-**Run backend:**
+Generate a strong JWT secret:
+
 ```bash
-python api.py
-# Backend runs on http://localhost:8000
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-### 2️⃣ Frontend Setup
+Run the backend:
+
+```bash
+python api.py   # http://localhost:8001
+```
+
+### 3. Frontend
+
+Open a new terminal:
 
 ```bash
 cd frontend
-
-# Install dependencies
 npm install
-
-# Run development server
-npm run dev
-# Frontend runs on http://localhost:3000
+npm run dev     # http://localhost:3000
 ```
 
-### 3️⃣ Open Your Browser
+Create `frontend/.env.local`:
 
-Navigate to **http://localhost:3000** and create an account!
-
-## 📚 API Endpoints
-
-### Authentication
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login user
-- `GET /api/auth/me` - Get current user
-
-### Chat
-- `POST /api/chat/query` - Send message to AI
-- `GET /api/chat/history` - Get conversation history
-- `DELETE /api/chat/history` - Clear conversation history
-- `GET /api/chat/sessions` - Get user's chat sessions
-
-### Health
-- `GET /` - API status
-- `GET /api/health` - Health check
-
-## 🎯 Usage
-
-### 1. **Register/Login**
-- Create an account or sign in
-- Your name is used for personalized greetings
-
-### 2. **Start Chatting**
-- Type your question or use quick questions
-- AI searches the web when needed
-- All conversations are saved
-
-### 3. **Manage Chats**
-- Clear current chat history
-- Switch between light/dark mode
-- Logout when done
-
-## 🔧 Configuration
-
-### Change AI Model
-
-Edit `backend/agent.py`:
-```python
-llm = ChatGroq(
-    model="openai/gpt-oss-20b",  # Change model here
-    temperature=0.3,
-    api_key=GROQ_API_KEY
-)
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8001
 ```
 
-**Available Models:**
-- `openai/gpt-oss-20b` (default - fast)
-- `openai/gpt-oss-120b` (more capable)
-- `llama-3.3-70b-versatile`
+### 4. Use it
 
-### Adjust Memory Context
+Open [http://localhost:3000](http://localhost:3000), register an account, and start chatting. Ask about current events to see live web search in action.
 
-Edit `backend/agent.py`:
-```python
-context = memory.get_recent_context(session_id, num_messages=6)
-```
-
-### Customize Theme
-
-Edit `frontend/tailwind.config.ts` for colors and styling.
-
-## 🚢 Deployment
-
-### Deploy Frontend (Vercel) - FREE
-
-1. Push your code to GitHub
-2. Go to [vercel.com](https://vercel.com)
-3. Click "New Project"
-4. Import your repository
-5. Set root directory to `frontend`
-6. Add environment variable:
-   - `NEXT_PUBLIC_API_URL`: Your backend URL
-7. Deploy!
-
-### Deploy Backend (Railway) - FREE
-
-1. Go to [railway.app](https://railway.app)
-2. Click "New Project" → "Deploy from GitHub"
-3. Select your repository
-4. Set root directory to `backend`
-5. Add environment variables:
-   ```
-   GROQ_API_KEY=your_key
-   TAVILY_API_KEY=your_key
-   CREATOR_NAME=YourName
-   JWT_SECRET_KEY=your_secret
-   ```
-6. Deploy!
-
-### Alternative Backend Hosts (Free Tiers)
-- **Fly.io** - 3 shared VMs free
-- **Render** - 750 hours/month free
-- **Heroku** - Eco dynos available
-
-## 🛠️ Tech Stack
-
-### Frontend
-| Technology | Purpose |
-|-----------|---------|
-| **Next.js 15** | React framework with App Router |
-| **TypeScript** | Type-safe JavaScript |
-| **Tailwind CSS** | Utility-first CSS |
-| **next-themes** | Dark/light mode |
-| **Axios** | HTTP client |
-| **Lucide React** | Beautiful icons |
-
-### Backend
-| Technology | Purpose |
-|-----------|---------|
-| **FastAPI** | Modern Python web framework |
-| **LangChain** | AI agent orchestration |
-| **Groq** | Fast LLM inference |
-| **Tavily** | Real-time web search |
-| **SQLite** | Embedded database |
-| **PyJWT** | JWT authentication |
-| **Passlib** | Password hashing |
-
-## 🔒 Security Features
-
-- ✅ Password hashing with bcrypt
-- ✅ JWT token authentication
-- ✅ Secure HTTP-only practices
-- ✅ CORS protection
-- ✅ SQL injection protection
-- ✅ Input validation
-
-## 📊 Database Schema
-
-### Users Table
-```sql
-CREATE TABLE users (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    password TEXT NOT NULL,
-    created_at DATETIME
-);
-```
-
-### Conversations Table
-```sql
-CREATE TABLE conversations (
-    id INTEGER PRIMARY KEY,
-    session_id TEXT,
-    role TEXT,
-    content TEXT,
-    timestamp DATETIME
-);
-```
-
-## 🐛 Troubleshooting
-
-### Backend won't start
-- Check Python version: `python --version` (need 3.11+)
-- Verify .env file exists with all keys
-- Install dependencies: `pip install -r requirements.txt`
-
-### Frontend won't start
-- Check Node version: `node --version` (need 18+)
-- Delete `node_modules` and reinstall: `rm -rf node_modules && npm install`
-- Check `.env.local` has correct API URL
-
-### CORS Errors
-- Update `allow_origins` in `backend/api.py` with your frontend URL
-
-### Chat not working
-- Verify backend is running on port 8000
-- Check browser console for errors
-- Verify API_URL in frontend `.env.local`
-
-## 🤝 Contributing
-
-Contributions are welcome! Please:
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
-
-## 📝 License
-
-MIT License - See LICENSE file for details
-
-## 👤 Author
-
-**Mike** - AI Engineer
-
-## 🙏 Acknowledgments
-
-- [LangChain](https://langchain.com) - AI orchestration
-- [Groq](https://groq.com) - Lightning-fast LLM inference
-- [Tavily](https://tavily.com) - Web search API
-- [Next.js](https://nextjs.org) - React framework
-- [FastAPI](https://fastapi.tiangolo.com) - Python web framework
-- [Tailwind CSS](https://tailwindcss.com) - CSS framework
+> Windows users can run `.\\start-dev.ps1` to start both servers at once.
 
 ---
 
-## 📸 Screenshots
+## API reference
 
-### Light Mode
-Beautiful, clean interface with smooth animations
+Base URL: `http://localhost:8001`
 
-### Dark Mode
-Easy on the eyes with perfect contrast
+| Method | Endpoint | Description | Auth |
+|--------|----------|-------------|------|
+| `GET` | `/` | API status | No |
+| `GET` | `/api/health` | Health check | No |
+| `POST` | `/api/auth/register` | Register a user | No |
+| `POST` | `/api/auth/login` | Login (returns JWT) | No |
+| `GET` | `/api/auth/me` | Current user info | Yes |
+| `POST` | `/api/chat/query` | Send a message (streamed) | Yes |
+| `GET` | `/api/chat/history` | Conversation history | Yes |
+| `DELETE` | `/api/chat/history` | Clear history | Yes |
+| `GET` | `/api/chat/sessions` | User's sessions | Yes |
 
-### Mobile Responsive
-Works flawlessly on all devices
+Interactive docs: [http://localhost:8001/docs](http://localhost:8001/docs)
 
 ---
 
-⭐ **If you find this project helpful, please give it a star!**
+## Environment variables
 
-🐛 **Found a bug?** [Open an issue](https://github.com/ymikenzy55/searchmind/issues)
+### Backend (`backend/.env`)
 
-💡 **Have an idea?** [Start a discussion](https://github.com/ymikenzy55/searchmind/discussions)
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `GROQ_API_KEY` | Yes | Groq API key |
+| `TAVILY_API_KEY` | Yes | Tavily search API key |
+| `CREATOR_NAME` | No | Assistant creator name (default: Mike) |
+| `JWT_SECRET_KEY` | Yes | Secret for signing JWTs |
+
+### Frontend (`frontend/.env.local`)
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `NEXT_PUBLIC_API_URL` | Yes | Backend base URL |
+
+---
+
+## Deployment
+
+| Service | Role | Notes |
+|---------|------|-------|
+| Vercel | Frontend | Set root dir to `frontend`; add `NEXT_PUBLIC_API_URL` |
+| Railway / Render / Fly.io | Backend | Set root dir to `backend`; add all `.env` vars |
+
+See **DEPLOYMENT.md** for step-by-step instructions.
+
+After deploying the backend, update CORS origins in `backend/api.py` and `NEXT_PUBLIC_API_URL` on the frontend, then redeploy.
+
+---
+
+## License
+
+MIT

@@ -4,19 +4,10 @@ import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "next-themes";
 import axios from "axios";
-import {
-  Send,
-  Moon,
-  Sun,
-  LogOut,
-  Menu,
-  Plus,
-  User,
-  X,
-} from "lucide-react";
+import { Send, Moon, Sun, LogOut, Menu, Plus, User, X, MessageSquare, Trash2 } from "lucide-react";
 import AuthModal from "./AuthModal";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
 
 interface Message {
   role: "user" | "assistant";
@@ -24,22 +15,45 @@ interface Message {
   timestamp?: string;
 }
 
+interface Session {
+  session_id: string;
+  title: string;
+  created_at: string;
+}
+
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/#{1,6}\s+/g, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/\*(.+?)\*/g, "$1")
+    .replace(/`{1,3}[^`]*`{1,3}/g, (m) => m.replace(/`/g, ""))
+    .replace(/_{1,2}(.+?)_{1,2}/g, "$1")
+    .replace(/\[(.+?)\]\(.+?\)/g, "$1")
+    .trim();
+}
+
 export default function Chat() {
   const { user, token, logout } = useAuth();
   const { theme, setTheme } = useTheme();
   const [messages, setMessages] = useState<Message[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [sessionId, setSessionId] = useState("default");
+  const [statusText, setStatusText] = useState("");
+  const [sessionId, setSessionId] = useState(`chat_${Date.now()}`);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [mounted, setMounted] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  useEffect(() => { setMounted(true); }, []);
+
   useEffect(() => {
-    setMounted(true);
-  }, []);
+    if (user && token) {
+      loadSessions();
+    }
+  }, [user, token]);
 
   useEffect(() => {
     if (user && token) {
@@ -48,83 +62,95 @@ export default function Chat() {
   }, [token, sessionId, user]);
 
   useEffect(() => {
-    scrollToBottom();
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
   useEffect(() => {
-    adjustTextareaHeight();
-  }, [input]);
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
-  const adjustTextareaHeight = () => {
     const textarea = textareaRef.current;
     if (textarea) {
       textarea.style.height = "auto";
       textarea.style.height = Math.min(textarea.scrollHeight, 200) + "px";
+    }
+  }, [input]);
+
+  const loadSessions = async () => {
+    if (!token) return;
+    try {
+      const res = await axios.get(`${API_URL}/api/chat/sessions`, { params: { token } });
+      setSessions(res.data);
+    } catch (e) {
+      console.error("Failed to load sessions:", e);
     }
   };
 
   const loadHistory = async () => {
     if (!token) return;
     try {
-      const response = await axios.get(`${API_URL}/api/chat/history`, {
+      const res = await axios.get(`${API_URL}/api/chat/history`, {
         params: { session_id: sessionId, token },
       });
-      setMessages(response.data);
-    } catch (error) {
-      console.error("Failed to load history:", error);
+      setMessages(res.data);
+    } catch (e) {
+      console.error("Failed to load history:", e);
     }
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || loading) return;
+    if (!user || !token) { setShowAuthModal(true); return; }
 
-    // Check if user is authenticated
-    if (!user || !token) {
-      setShowAuthModal(true);
-      return;
-    }
-
-    const userMessage: Message = {
-      role: "user",
-      content: input,
-    };
-
+    const userMessage: Message = { role: "user", content: input };
     setMessages((prev) => [...prev, userMessage]);
+    const currentInput = input;
     setInput("");
     setLoading(true);
+    setStatusText("Connecting...");
 
     try {
-      const response = await axios.post(
-        `${API_URL}/api/chat/query`,
+      const res = await fetch(
+        `${API_URL}/api/chat/query?token=${encodeURIComponent(token)}`,
         {
-          message: input,
-          session_id: sessionId,
-        },
-        {
-          params: { token },
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: currentInput, session_id: sessionId }),
         }
       );
 
-      const assistantMessage: Message = {
-        role: "assistant",
-        content: response.data.response,
-      };
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
 
-      setMessages((prev) => [...prev, assistantMessage]);
-    } catch (error) {
-      console.error("Chat error:", error);
-      const errorMessage: Message = {
-        role: "assistant",
-        content: "Sorry, I encountered an error. Please try again.",
-      };
-      setMessages((prev) => [...prev, errorMessage]);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.type === "status") {
+              setStatusText(event.data);
+            } else if (event.type === "done") {
+              setMessages((prev) => [...prev, { role: "assistant", content: stripMarkdown(event.data) }]);
+              setStatusText("");
+              loadSessions();
+            } else if (event.type === "error") {
+              setMessages((prev) => [...prev, { role: "assistant", content: `Error: ${event.data}` }]);
+              setStatusText("");
+            }
+          } catch {}
+        }
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Connection failed. Is the backend running?";
+      setMessages((prev) => [...prev, { role: "assistant", content: `Error: ${msg}` }]);
+      setStatusText("");
     } finally {
       setLoading(false);
+      setStatusText("");
     }
   };
 
@@ -136,28 +162,41 @@ export default function Chat() {
   };
 
   const startNewChat = () => {
-    if (!user || !token) {
-      setShowAuthModal(true);
-      return;
-    }
+    if (!user || !token) { setShowAuthModal(true); return; }
     setMessages([]);
     setSessionId(`chat_${Date.now()}`);
   };
 
+  const openSession = (sid: string) => {
+    // sid from DB is already the full session_id like "1_chat_123"
+    // we need just the part after the first underscore
+    const parts = sid.split("_");
+    const rawId = parts.slice(1).join("_");
+    setMessages([]);
+    setSessionId(rawId);
+  };
+
+  const deleteSession = async (sid: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!token) return;
+    try {
+      const parts = sid.split("_");
+      const rawId = parts.slice(1).join("_");
+      await axios.delete(`${API_URL}/api/chat/history`, { params: { session_id: rawId, token } });
+      setSessions((prev) => prev.filter((s) => s.session_id !== sid));
+      if (sessionId === rawId) startNewChat();
+    } catch (e) {
+      console.error("Failed to delete session:", e);
+    }
+  };
+
   return (
     <div className="flex h-screen bg-white dark:bg-black">
-      {/* Auth Modal */}
-      {showAuthModal && (
-        <AuthModal onClose={() => setShowAuthModal(false)} />
-      )}
+      {showAuthModal && <AuthModal onClose={() => setShowAuthModal(false)} />}
 
       {/* Sidebar */}
-      <div
-        className={`${
-          sidebarOpen ? "w-64" : "w-0"
-        } transition-all duration-300 bg-white dark:bg-black border-r border-gray-200 dark:border-zinc-800 flex flex-col overflow-hidden`}
-      >
-        <div className="p-3 space-y-2">
+      <div className={`${sidebarOpen ? "w-64" : "w-0"} transition-all duration-300 bg-white dark:bg-black border-r border-gray-200 dark:border-zinc-800 flex flex-col overflow-hidden flex-shrink-0`}>
+        <div className="p-3">
           <button
             onClick={startNewChat}
             className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border border-gray-200 dark:border-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-900 transition-colors"
@@ -167,9 +206,39 @@ export default function Chat() {
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2"></div>
+        {/* Session list */}
+        <div className="flex-1 overflow-y-auto px-2 space-y-0.5">
+          {sessions.length > 0 && (
+            <p className="text-xs text-gray-400 dark:text-zinc-600 px-3 py-2 font-medium uppercase tracking-wide">Recent</p>
+          )}
+          {sessions.map((s) => {
+            const parts = s.session_id.split("_");
+            const rawId = parts.slice(1).join("_");
+            const isActive = sessionId === rawId;
+            return (
+              <div
+                key={s.session_id}
+                onClick={() => openSession(s.session_id)}
+                className={`group flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer transition-colors ${
+                  isActive
+                    ? "bg-gray-100 dark:bg-zinc-800"
+                    : "hover:bg-gray-50 dark:hover:bg-zinc-900"
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5 flex-shrink-0 text-gray-400 dark:text-zinc-500" />
+                <span className="text-sm truncate flex-1">{s.title}</span>
+                <button
+                  onClick={(e) => deleteSession(s.session_id, e)}
+                  className="opacity-0 group-hover:opacity-100 p-0.5 hover:text-red-500 transition-all"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
 
-        {/* User Section */}
+        {/* User section */}
         {user ? (
           <div className="p-3 border-t border-gray-200 dark:border-zinc-800 space-y-1">
             <div className="flex items-center gap-3 px-3 py-2 text-sm">
@@ -196,81 +265,64 @@ export default function Chat() {
         )}
       </div>
 
-      {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col">
-        {/* Header with Logo and Theme Toggle */}
-        <header className="h-14 border-b border-gray-200 dark:border-zinc-800 flex items-center justify-between px-4">
+      {/* Main area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="h-14 border-b border-gray-200 dark:border-zinc-800 flex items-center justify-between px-4 flex-shrink-0">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
               className="p-2 hover:bg-gray-100 dark:hover:bg-zinc-900 rounded-lg transition-colors"
             >
-              {sidebarOpen ? (
-                <X className="w-5 h-5" />
-              ) : (
-                <Menu className="w-5 h-5" />
-              )}
+              {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
-            {/* AI Logo */}
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 bg-black dark:bg-white rounded-lg flex items-center justify-center">
-                <div className="w-4 h-4 border-2 border-white dark:border-black rounded-full"></div>
+                <div className="w-4 h-4 border-2 border-white dark:border-black rounded-full" />
               </div>
               <span className="font-semibold text-lg">SearchMind</span>
             </div>
           </div>
-
-          {/* Theme Toggle */}
           {mounted && (
             <button
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
               className="p-2 hover:bg-gray-100 dark:hover:bg-zinc-900 rounded-lg transition-colors"
             >
-              {theme === "dark" ? (
-                <Sun className="w-5 h-5" />
-              ) : (
-                <Moon className="w-5 h-5" />
-              )}
+              {theme === "dark" ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
             </button>
           )}
         </header>
 
-        {/* Messages Area */}
+        {/* Messages */}
         <div className="flex-1 overflow-y-auto">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center px-4">
               <div className="w-16 h-16 bg-black dark:bg-white rounded-xl flex items-center justify-center mb-6">
-                <div className="w-8 h-8 border-2 border-white dark:border-black rounded-full"></div>
+                <div className="w-8 h-8 border-2 border-white dark:border-black rounded-full" />
               </div>
-              <h2 className="text-2xl font-semibold mb-2">
-                How can I help you today?
-              </h2>
+              <h2 className="text-2xl font-semibold mb-2">How can I help you today?</h2>
               <p className="text-gray-600 dark:text-zinc-400 text-center max-w-md">
                 Ask me anything or let me help with your research
               </p>
             </div>
           ) : (
             <div className="max-w-3xl mx-auto px-4 py-8 space-y-8">
-              {messages.map((message, idx) => (
-                <div
-                  key={idx}
-                  className="flex gap-4"
-                >
-                  {message.role === "assistant" && (
-                    <div className="w-8 h-8 bg-black dark:bg-white rounded-lg flex items-center justify-center flex-shrink-0">
-                      <div className="w-4 h-4 border-2 border-white dark:border-black rounded-full"></div>
+              {messages.map((msg, idx) => (
+                <div key={idx} className="flex gap-4">
+                  {msg.role === "assistant" && (
+                    <div className="w-8 h-8 bg-black dark:bg-white rounded-lg flex items-center justify-center flex-shrink-0 mt-1">
+                      <div className="w-4 h-4 border-2 border-white dark:border-black rounded-full" />
                     </div>
                   )}
-                  <div className="flex-1 space-y-2 pt-1">
+                  <div className="flex-1 space-y-1">
                     <div className="font-medium text-sm text-gray-900 dark:text-white">
-                      {message.role === "assistant" ? "SearchMind" : user?.name || "You"}
+                      {msg.role === "assistant" ? "SearchMind" : user?.name || "You"}
                     </div>
-                    <p className="text-gray-800 dark:text-zinc-200 whitespace-pre-wrap leading-relaxed">
-                      {message.content}
+                    <p className="text-gray-800 dark:text-zinc-200 whitespace-pre-wrap leading-relaxed text-sm">
+                      {msg.content}
                     </p>
                   </div>
-                  {message.role === "user" && (
-                    <div className="w-8 h-8 bg-gray-200 dark:bg-zinc-800 rounded-lg flex items-center justify-center flex-shrink-0">
+                  {msg.role === "user" && (
+                    <div className="w-8 h-8 bg-gray-200 dark:bg-zinc-800 rounded-lg flex items-center justify-center flex-shrink-0 mt-1">
                       <User className="w-4 h-4" />
                     </div>
                   )}
@@ -279,33 +331,31 @@ export default function Chat() {
 
               {loading && (
                 <div className="flex gap-4">
-                  <div className="w-8 h-8 bg-black dark:bg-white rounded-lg flex items-center justify-center">
-                    <div className="w-4 h-4 border-2 border-white dark:border-black rounded-full"></div>
+                  <div className="w-8 h-8 bg-black dark:bg-white rounded-lg flex items-center justify-center flex-shrink-0 mt-1">
+                    <div className="w-4 h-4 border-2 border-white dark:border-black rounded-full" />
                   </div>
-                  <div className="flex-1 pt-1">
+                  <div className="flex-1">
                     <div className="font-medium text-sm mb-2">SearchMind</div>
-                    <div className="flex gap-1">
-                      <div className="w-2 h-2 bg-gray-400 dark:bg-zinc-600 rounded-full animate-bounce"></div>
-                      <div
-                        className="w-2 h-2 bg-gray-400 dark:bg-zinc-600 rounded-full animate-bounce"
-                        style={{ animationDelay: "0.1s" }}
-                      ></div>
-                      <div
-                        className="w-2 h-2 bg-gray-400 dark:bg-zinc-600 rounded-full animate-bounce"
-                        style={{ animationDelay: "0.2s" }}
-                      ></div>
+                    <div className="flex items-center gap-2">
+                      <div className="flex gap-1">
+                        <div className="w-1.5 h-1.5 bg-gray-400 dark:bg-zinc-500 rounded-full animate-bounce" />
+                        <div className="w-1.5 h-1.5 bg-gray-400 dark:bg-zinc-500 rounded-full animate-bounce" style={{ animationDelay: "0.15s" }} />
+                        <div className="w-1.5 h-1.5 bg-gray-400 dark:bg-zinc-500 rounded-full animate-bounce" style={{ animationDelay: "0.3s" }} />
+                      </div>
+                      {statusText && (
+                        <span className="text-xs text-gray-500 dark:text-zinc-400 italic">{statusText}</span>
+                      )}
                     </div>
                   </div>
                 </div>
               )}
-
               <div ref={messagesEndRef} />
             </div>
           )}
         </div>
 
-        {/* Input Area */}
-        <div className="border-t border-gray-200 dark:border-zinc-800 bg-white dark:bg-black">
+        {/* Input */}
+        <div className="border-t border-gray-200 dark:border-zinc-800 bg-white dark:bg-black flex-shrink-0">
           <div className="max-w-3xl mx-auto px-4 py-4">
             <form onSubmit={handleSendMessage} className="relative">
               <textarea
@@ -316,8 +366,8 @@ export default function Chat() {
                 placeholder="Message SearchMind..."
                 disabled={loading}
                 rows={1}
-                className="w-full resize-none bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl pl-4 pr-12 py-3 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white focus:border-transparent text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-zinc-600 disabled:opacity-50 max-h-[200px] overflow-y-auto"
-                style={{ minHeight: "48px" }}
+                className="w-full resize-none bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl pl-4 pr-12 py-3 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white focus:border-transparent text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-zinc-600 disabled:opacity-50 overflow-y-auto text-sm"
+                style={{ minHeight: "48px", maxHeight: "200px" }}
               />
               <button
                 type="submit"

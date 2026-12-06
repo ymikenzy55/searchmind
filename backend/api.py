@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List
@@ -6,29 +6,27 @@ import os
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
 import jwt
-from passlib.context import CryptContext
+import hashlib
+import bcrypt
 
 try:
-    # Try relative imports first (when run as module)
     from backend.agent import create_agent, query_agent
     from backend.memory import ConversationMemory
     from backend.database import Database
 except ImportError:
-    # Fall back to direct imports (when run directly)
     from agent import create_agent, query_agent
     from memory import ConversationMemory
     from database import Database
 
-load_dotenv()
+_ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
+load_dotenv(_ENV_PATH, override=True)
 
-# Initialize FastAPI app
-app = FastAPI(
-    title="SearchMind API",
-    description="AI Research Assistant with persistent memory",
-    version="2.0.0"
-)
+app = FastAPI(title="SearchMind API", version="2.0.0")
 
-# CORS Configuration
+from fastapi.responses import StreamingResponse
+import json as _json
+import asyncio
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "https://*.vercel.app"],
@@ -37,12 +35,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Security
 SECRET_KEY = os.getenv("JWT_SECRET_KEY", "your-secret-key-change-this-in-production")
 ALGORITHM = "HS256"
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# Initialize services
+def hash_password(password: str) -> str:
+    digest = hashlib.sha256(password.encode('utf-8')).digest()
+    return bcrypt.hashpw(digest, bcrypt.gensalt()).decode('utf-8')
+
+def verify_password(password: str, hashed: str) -> bool:
+    digest = hashlib.sha256(password.encode('utf-8')).digest()
+    return bcrypt.checkpw(digest, hashed.encode('utf-8'))
+
 print("Initializing services...")
 try:
     memory = ConversationMemory()
@@ -53,7 +56,6 @@ except Exception as e:
     print(f"❌ Service initialization error: {e}")
     raise
 
-# Pydantic Models
 class UserRegister(BaseModel):
     name: str
     email: str
@@ -67,22 +69,15 @@ class QueryRequest(BaseModel):
     message: str
     session_id: Optional[str] = "default"
 
-class MessageResponse(BaseModel):
-    role: str
-    content: str
-    timestamp: str
-
 class ChatResponse(BaseModel):
     response: str
     session_id: str
 
-# Helper Functions
 def create_access_token(data: dict):
     to_encode = data.copy()
     expire = datetime.utcnow() + timedelta(days=7)
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 def verify_token(token: str):
     try:
@@ -93,7 +88,6 @@ def verify_token(token: str):
     except jwt.JWTError:
         raise HTTPException(status_code=401, detail="Invalid token")
 
-# Routes
 @app.on_event("startup")
 async def startup_event():
     global agent_instance
@@ -107,11 +101,7 @@ async def startup_event():
 
 @app.get("/")
 async def root():
-    return {
-        "message": "SearchMind API is running",
-        "version": "2.0.0",
-        "status": "active"
-    }
+    return {"message": "SearchMind API is running", "version": "2.0.0", "status": "active"}
 
 @app.get("/health")
 async def health():
@@ -120,122 +110,103 @@ async def health():
 @app.post("/api/auth/register")
 async def register(user: UserRegister):
     try:
-        print(f"Register attempt: {user.email}")
-        # Check if user exists
-        existing_user = db.get_user_by_email(user.email)
-        if existing_user:
+        if db.get_user_by_email(user.email):
             raise HTTPException(status_code=400, detail="Email already registered")
-        
-        # Hash password (truncate to 72 bytes for bcrypt)
-        password_bytes = user.password.encode('utf-8')[:72]
-        hashed_password = pwd_context.hash(password_bytes)
-        
-        # Create user
+        hashed_password = hash_password(user.password)
         user_id = db.create_user(user.name, user.email, hashed_password)
-        print(f"✅ User created: {user_id}")
-        
-        # Create token
         token = create_access_token({"user_id": user_id, "email": user.email, "name": user.name})
-        
-        return {
-            "token": token,
-            "user": {
-                "id": user_id,
-                "name": user.name,
-                "email": user.email
-            }
-        }
+        return {"token": token, "user": {"id": user_id, "name": user.name, "email": user.email}}
     except HTTPException:
         raise
     except Exception as e:
-        print(f"❌ Register error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/auth/login")
 async def login(user: UserLogin):
     try:
-        print(f"Login attempt: {user.email}")
-        # Get user
         db_user = db.get_user_by_email(user.email)
-        if not db_user:
+        if not db_user or not verify_password(user.password, db_user["password"]):
             raise HTTPException(status_code=401, detail="Invalid credentials")
-        
-        # Verify password (truncate to 72 bytes for bcrypt)
-        password_bytes = user.password.encode('utf-8')[:72]
-        if not pwd_context.verify(password_bytes, db_user["password"]):
-            raise HTTPException(status_code=401, detail="Invalid credentials")
-        
-        # Create token
-        token = create_access_token({
-            "user_id": db_user["id"],
-            "email": db_user["email"],
-            "name": db_user["name"]
-        })
-        
-        print(f"✅ Login successful: {user.email}")
-        return {
-            "token": token,
-            "user": {
-                "id": db_user["id"],
-                "name": db_user["name"],
-                "email": db_user["email"]
-            }
-        }
+        token = create_access_token({"user_id": db_user["id"], "email": db_user["email"], "name": db_user["name"]})
+        return {"token": token, "user": {"id": db_user["id"], "name": db_user["name"], "email": db_user["email"]}}
     except HTTPException:
         raise
     except Exception as e:
-        print(f"❌ Login error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/auth/me")
-async def get_current_user(token: str):
+async def get_current_user(authorization: Optional[str] = None):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authorization header missing or invalid")
+    token = authorization.split(" ", 1)[1]
     payload = verify_token(token)
-    return {
-        "user": {
-            "id": payload.get("user_id"),
-            "name": payload.get("name"),
-            "email": payload.get("email")
-        }
-    }
+    return {"user": {"id": payload.get("user_id"), "name": payload.get("name"), "email": payload.get("email")}}
 
-@app.post("/api/chat/query", response_model=ChatResponse)
+@app.post("/api/chat/query")
 async def chat_query(request: QueryRequest, token: Optional[str] = None):
-    try:
-        # Verify user if token provided
-        user_id = "guest"
-        if token:
+    user_id = "guest"
+    if token:
+        try:
             payload = verify_token(token)
             user_id = payload.get("user_id")
-        
-        # Create session ID based on user
-        session_id = f"{user_id}_{request.session_id}"
-        
-        # Query agent
-        response = query_agent(agent_instance, request.message, session_id)
-        
-        return {
-            "response": response,
-            "session_id": request.session_id
-        }
+        except Exception:
+            pass
+
+    session_id = f"{user_id}_{request.session_id}"
+    if user_id != "guest":
+        memory.save_session(session_id, str(user_id), request.message)
+
+    async def event_stream():
+        loop = asyncio.get_event_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+
+        def on_status(msg: str):
+            loop.call_soon_threadsafe(queue.put_nowait, {"type": "status", "data": msg})
+
+        import concurrent.futures
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+
+        def run_agent():
+            try:
+                result = query_agent(agent_instance, request.message, session_id, on_status)
+                loop.call_soon_threadsafe(queue.put_nowait, {"type": "done", "data": result})
+            except Exception as e:
+                loop.call_soon_threadsafe(queue.put_nowait, {"type": "error", "data": str(e)})
+
+        future = executor.submit(run_agent)
+
+        while True:
+            event = await queue.get()
+            yield f"data: {_json.dumps(event)}\n\n"
+            if event["type"] in ("done", "error"):
+                break
+
+        executor.shutdown(wait=False)
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+@app.get("/api/chat/sessions")
+async def get_sessions(token: Optional[str] = None):
+    try:
+        if not token:
+            return []
+        payload = verify_token(token)
+        user_id = str(payload.get("user_id"))
+        return memory.get_sessions(user_id)
     except Exception as e:
-        print(f"❌ Chat error: {e}")
+        print(f"❌ Sessions error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/chat/history")
 async def get_history(session_id: str = "default", token: Optional[str] = None):
     try:
-        # Verify user if token provided
         user_id = "guest"
         if token:
             payload = verify_token(token)
             user_id = payload.get("user_id")
-        
         full_session_id = f"{user_id}_{session_id}"
-        history = memory.get_conversation_history(full_session_id, limit=50)
-        
-        return history
+        return memory.get_conversation_history(full_session_id, limit=50)
     except Exception as e:
-        print(f"❌ History error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.delete("/api/chat/history")
@@ -245,13 +216,10 @@ async def clear_history(session_id: str = "default", token: Optional[str] = None
         if token:
             payload = verify_token(token)
             user_id = payload.get("user_id")
-        
         full_session_id = f"{user_id}_{session_id}"
         memory.clear_history(full_session_id)
-        
         return {"message": "History cleared successfully"}
     except Exception as e:
-        print(f"❌ Clear history error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":

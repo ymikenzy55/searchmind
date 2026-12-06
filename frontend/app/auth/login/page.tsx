@@ -58,9 +58,9 @@ export default function LoginPage() {
           </p>
         </div>
 
-        <div className="bg-white dark:bg-black border border-gray-200 dark:border-zinc-800 rounded-2xl p-8">
+        <div className="bg-white dark:bg-zinc-950 border-2 border-gray-200 dark:border-zinc-800 rounded-2xl p-8 shadow-sm">
           {error && (
-            <div className="mb-6 p-4 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/50 text-red-800 dark:text-red-400 rounded-xl text-sm">
+            <div className="mb-6 p-4 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-800 dark:text-red-300 rounded-xl text-sm">
               {error}
             </div>
           )}
@@ -79,7 +79,7 @@ export default function LoginPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                className="w-full px-4 py-3 bg-white dark:bg-black border border-gray-200 dark:border-zinc-800 rounded-xl focus:ring-2 focus:ring-black dark:focus:ring-white focus:border-transparent outline-none text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-zinc-600"
+                className="w-full px-4 py-3 bg-gray-50 dark:bg-zinc-900 border border-gray-300 dark:border-zinc-700 rounded-xl focus:ring-2 focus:ring-black dark:focus:ring-white focus:border-transparent outline-none text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-zinc-500"
                 placeholder="you@example.com"
               />
             </div>
@@ -98,18 +98,18 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  className="w-full px-4 py-3 pr-12 bg-white dark:bg-black border border-gray-200 dark:border-zinc-800 rounded-xl focus:ring-2 focus:ring-black dark:focus:ring-white focus:border-transparent outline-none text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-zinc-600"
+                  className="w-full px-4 py-3 pr-12 bg-gray-50 dark:bg-zinc-900 border border-gray-300 dark:border-zinc-700 rounded-xl focus:ring-2 focus:ring-black dark:focus:ring-white focus:border-transparent outline-none text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-zinc-500"
                   placeholder="Enter your password"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-gray-100 dark:hover:bg-zinc-900 rounded-lg transition-colors"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-gray-200 dark:hover:bg-zinc-800 rounded-lg transition-colors"
                 >
                   {showPassword ? (
-                    <EyeOff className="w-5 h-5 text-gray-500 dark:text-zinc-500" />
+                    <EyeOff className="w-5 h-5 text-gray-600 dark:text-zinc-400" />
                   ) : (
-                    <Eye className="w-5 h-5 text-gray-500 dark:text-zinc-500" />
+                    <Eye className="w-5 h-5 text-gray-600 dark:text-zinc-400" />
                   )}
                 </button>
               </div>
