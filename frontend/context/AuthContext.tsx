@@ -61,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(newToken);
     setUser(newUser);
     localStorage.setItem("token", newToken);
+    localStorage.setItem("searchmind_first_visit", "true");
   };
 
   const register = async (name: string, email: string, password: string) => {
@@ -73,6 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(newToken);
     setUser(newUser);
     localStorage.setItem("token", newToken);
+    localStorage.setItem("searchmind_first_visit", "true");
   };
 
   const logout = () => {

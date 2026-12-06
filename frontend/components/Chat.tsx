@@ -6,6 +6,7 @@ import { useTheme } from "next-themes";
 import axios from "axios";
 import { Send, Moon, Sun, LogOut, Menu, Plus, User, X, MessageSquare, Trash2 } from "lucide-react";
 import AuthModal from "./AuthModal";
+import InstallPrompt from "./InstallPrompt";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
 
@@ -193,6 +194,7 @@ export default function Chat() {
   return (
     <div className="flex h-screen bg-white dark:bg-black">
       {showAuthModal && <AuthModal onClose={() => setShowAuthModal(false)} />}
+      <InstallPrompt onDismiss={() => {}} />
 
       {/* Sidebar */}
       <div className={`${sidebarOpen ? "w-64" : "w-0"} transition-all duration-300 bg-white dark:bg-black border-r border-gray-200 dark:border-zinc-800 flex flex-col overflow-hidden flex-shrink-0`}>
