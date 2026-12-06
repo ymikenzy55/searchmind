@@ -10,12 +10,10 @@ import hashlib
 import bcrypt
 
 try:
-    from backend.agent import create_agent, query_agent
-    from backend.memory import ConversationMemory
+    from backend.agent import create_agent, query_agent, memory
     from backend.database import Database
 except ImportError:
-    from agent import create_agent, query_agent
-    from memory import ConversationMemory
+    from agent import create_agent, query_agent, memory
     from database import Database
 
 _ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
@@ -48,7 +46,6 @@ def verify_password(password: str, hashed: str) -> bool:
 
 print("Initializing services...")
 try:
-    memory = ConversationMemory()
     db = Database()
     agent_instance = None
     print("✅ Services initialized")

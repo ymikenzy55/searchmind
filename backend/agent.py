@@ -6,7 +6,10 @@ from langchain_community.tools.tavily_search import TavilySearchResults
 from langchain_classic.agents import create_tool_calling_agent, AgentExecutor
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.messages import HumanMessage, SystemMessage
-from memory import ConversationMemory
+try:
+    from backend.memory import ConversationMemory
+except ImportError:
+    from memory import ConversationMemory
 
 os.environ["SSL_CERT_FILE"] = certifi.where()
 
@@ -15,6 +18,7 @@ load_dotenv(_ENV_PATH, override=True)
 _ENV = dotenv_values(_ENV_PATH)
 
 memory = ConversationMemory()
+
 
 def create_agent():
     GROQ_API_KEY = _ENV.get("GROQ_API_KEY") or os.getenv("GROQ_API_KEY")
@@ -87,7 +91,10 @@ def query_agent(agent_data, question, session_id="default", on_status=None):
         agent_executor, llm, _ = agent_data
 
         status("Thinking about your question...")
-        context = memory.get_recent_context(session_id, num_messages=6)
+        try:
+            context = memory.get_recent_context(session_id, num_messages=10)
+        except Exception:
+            context = ""
         full_input = f"[Previous conversation:\n{context}]\n\nUser: {question}" if context.strip() else question
 
         from langchain_core.callbacks import BaseCallbackHandler
@@ -116,8 +123,11 @@ def query_agent(agent_data, question, session_id="default", on_status=None):
         status("Verifying accuracy of response...")
         final_answer = verify_response(llm, question, raw_answer)
 
-        memory.add_message("user", question, session_id)
-        memory.add_message("assistant", final_answer, session_id)
+        try:
+            memory.add_message("user", question, session_id)
+            memory.add_message("assistant", final_answer, session_id)
+        except Exception:
+            pass
 
         return final_answer
     except Exception as e:

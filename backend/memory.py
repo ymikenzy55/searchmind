@@ -1,40 +1,72 @@
 import sqlite3
 import os
+import threading
 from typing import List, Dict
+
 
 DB_PATH = os.getenv("DB_PATH", "users.db")
 
+_local = threading.local()
+
 
 def get_connection():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
+    """Return a thread-local SQLite connection.
+
+    SQLite connections cannot be shared across threads by default.
+    Using a thread-local connection plus check_same_thread=False makes
+    the memory layer safe for FastAPI's ThreadPoolExecutor.
+    """
+    conn = getattr(_local, "conn", None)
+    if conn is None:
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=30000")
+        _local.conn = conn
     return conn
 
 
 class ConversationMemory:
+    """Persistent conversation memory backed by SQLite.
+
+    All messages are stored in the `conversations` table and keyed by
+    `session_id`, so a user can resume a past conversation at any time.
+    """
+
+    _initialized = False
+    _init_lock = threading.Lock()
+
     def __init__(self):
         self._init_table()
 
     def _init_table(self):
-        with get_connection() as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS conversations (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    session_id TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        with self._init_lock:
+            if self._initialized:
+                return
+            with get_connection() as conn:
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS conversations (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        session_id TEXT NOT NULL,
+                        role TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS sessions (
+                        session_id TEXT PRIMARY KEY,
+                        user_id TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_conversations_session "
+                    "ON conversations(session_id, timestamp)"
                 )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS sessions (
-                    session_id TEXT PRIMARY KEY,
-                    user_id TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
-            conn.commit()
+                conn.commit()
+            self._initialized = True
 
     def save_session(self, session_id: str, user_id: str, title: str):
         with get_connection() as conn:
@@ -43,15 +75,6 @@ class ConversationMemory:
                 (session_id, user_id, title[:80])
             )
             conn.commit()
-
-    def get_sessions(self, user_id: str) -> List[Dict]:
-        with get_connection() as conn:
-            rows = conn.execute(
-                """SELECT session_id, title, created_at FROM sessions
-                   WHERE user_id = ? ORDER BY created_at DESC LIMIT 50""",
-                (user_id,)
-            ).fetchall()
-            return [dict(row) for row in rows]
 
     def add_message(self, role: str, content: str, session_id: str = "default"):
         with get_connection() as conn:
@@ -70,7 +93,7 @@ class ConversationMemory:
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def get_recent_context(self, session_id: str = "default", num_messages: int = 6) -> str:
+    def get_recent_context(self, session_id: str = "default", num_messages: int = 10) -> str:
         with get_connection() as conn:
             rows = conn.execute(
                 """SELECT role, content FROM conversations
