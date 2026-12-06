@@ -14,18 +14,22 @@ export default function InstallPrompt({ onDismiss }: InstallPromptProps) {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [showPrompt, setShowPrompt] = useState(false);
   const [isInstallable, setIsInstallable] = useState(false);
+  const [mounted, setMounted] = useState(false);
 
-  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
-  const isStandalone = window.matchMedia("(display-mode: standalone)").matches;
+  const isIOS = mounted && /iPad|iPhone|iPod/.test(navigator.userAgent);
+  const isStandalone =
+    mounted && window.matchMedia("(display-mode: standalone)").matches;
 
   const shouldShowPrompt = useCallback(() => {
-    if (isStandalone) return false;
+    if (!mounted || isStandalone) return false;
     const seen = localStorage.getItem(INSTALL_PROMPT_SEEN_KEY);
     const firstVisit = localStorage.getItem(FIRST_VISIT_KEY);
     return !seen && !!firstVisit;
-  }, []);
+  }, [mounted, isStandalone]);
 
   useEffect(() => {
+    setMounted(true);
+
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as any);
@@ -74,6 +78,8 @@ export default function InstallPrompt({ onDismiss }: InstallPromptProps) {
     setShowPrompt(false);
     onDismiss();
   };
+
+  if (!mounted) return null;
 
   if (!showPrompt && !isInstallable) return null;
 
