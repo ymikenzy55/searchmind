@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: searchmind-backend
+    env: python
+    region: ohio
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "uvicorn api:app --host 0.0.0.0 --port $PORT"
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: CREATOR_NAME
+        value: Mike
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DB_PATH
+        value: users.db
+      - key: PYTHON_VERSION
+        value: "3.11"

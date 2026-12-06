@@ -94,9 +94,6 @@ sequenceDiagram
 ```
 searchmind/
 ├── README.md
-├── QUICKSTART.md          # 5-minute setup guide
-├── DEPLOYMENT.md          # Production deployment guide
-├── PROJECT_SUMMARY.md     # Streamlit → Next.js/FastAPI migration notes
 ├── start-dev.ps1          # Windows one-command dev startup
 ├── .gitignore
 ├── backend/
@@ -106,8 +103,9 @@ searchmind/
 │   ├── database.py        # User management (register/login)
 │   ├── requirements.txt   # Python dependencies
 │   ├── .env.example       # Backend env template
-│   ├── vercel.json        # Vercel config
-│   ├── runtime.txt
+│   ├── vercel.json        # Vercel config (alternative)
+│   ├── render.yaml        # Render blueprint config
+│   ├── runtime.txt        # Python version pin
 │   └── test_agent.py      # Agent smoke test
 └── frontend/
     ├── app/               # Next.js App Router
@@ -116,6 +114,7 @@ searchmind/
     │   └── auth/          # login & register pages
     ├── components/        # Chat, ThemeProvider, LoadingSpinner
     ├── context/           # AuthContext
+    ├── vercel.json        # Vercel config
     ├── package.json
     ├── tailwind.config.ts
     ├── tsconfig.json
@@ -241,14 +240,48 @@ Interactive docs: [http://localhost:8001/docs](http://localhost:8001/docs)
 
 ## Deployment
 
-| Service | Role | Notes |
-|---------|------|-------|
-| Vercel | Frontend | Set root dir to `frontend`; add `NEXT_PUBLIC_API_URL` |
-| Railway / Render / Fly.io | Backend | Set root dir to `backend`; add all `.env` vars |
+### Frontend — Vercel
 
-See **DEPLOYMENT.md** for step-by-step instructions.
+1. Push this repo to GitHub (already done).
+2. Go to [Vercel](https://vercel.com) → "Add New…" → "Project" → Import `ymikenzy55/searchmind`.
+3. Set **Root Directory** to `frontend`.
+4. Framework preset: Next.js (auto-detected).
+5. Add Environment Variable:
+   - `NEXT_PUBLIC_API_URL` = your Render backend URL (e.g. `https://searchmind-backend.onrender.com`)
+6. Click "Deploy".
 
-After deploying the backend, update CORS origins in `backend/api.py` and `NEXT_PUBLIC_API_URL` on the frontend, then redeploy.
+### Backend — Render
+
+1. Go to [Render](https://render.com) → "New +" → "Web Service".
+2. Connect your GitHub repo `ymikenzy55/searchmind`.
+3. Set **Root Directory** to `backend`.
+4. Runtime: Python 3.
+5. Build Command: `pip install -r requirements.txt`
+6. Start Command: `uvicorn api:app --host 0.0.0.0 --port $PORT`
+7. Add Environment Variables:
+   - `GROQ_API_KEY` — your Groq key
+   - `TAVILY_API_KEY` — your Tavily key
+   - `CREATOR_NAME` — your name (default: Mike)
+   - `JWT_SECRET_KEY` — a strong random string
+   - `DB_PATH` — `users.db`
+8. Click "Create Web Service".
+
+### Connect Frontend ↔ Backend
+
+After the backend is deployed:
+
+1. Copy your Render backend URL (e.g. `https://searchmind-backend.onrender.com`).
+2. In Vercel Dashboard → your frontend project → Settings → Environment Variables → set `NEXT_PUBLIC_API_URL` to that URL.
+3. Redeploy the frontend on Vercel.
+4. In `backend/api.py`, add your Vercel frontend URL to `allow_origins`:
+   ```python
+   allow_origins=["http://localhost:3000", "https://your-frontend.vercel.app"],
+   ```
+   Redeploy the backend on Render.
+
+> SQLite databases on Render's free tier are ephemeral. Conversation history will reset on redeploy. For persistent history, attach a Render persistent disk or migrate to PostgreSQL.
+
+---
 
 ---
 
