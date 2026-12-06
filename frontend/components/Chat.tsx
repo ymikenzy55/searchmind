@@ -42,13 +42,23 @@ export default function Chat() {
   const [loading, setLoading] = useState(false);
   const [statusText, setStatusText] = useState("");
   const [sessionId, setSessionId] = useState(`chat_${Date.now()}`);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(typeof window !== "undefined" && window.innerWidth >= 768);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => { setMounted(true); }, []);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setIsMobile(window.innerWidth < 768);
+      const handleResize = () => setIsMobile(window.innerWidth < 768);
+      window.addEventListener("resize", handleResize);
+      return () => window.removeEventListener("resize", handleResize);
+    }
+  }, []);
 
   useEffect(() => {
     if (user && token) {
@@ -169,12 +179,11 @@ export default function Chat() {
   };
 
   const openSession = (sid: string) => {
-    // sid from DB is already the full session_id like "1_chat_123"
-    // we need just the part after the first underscore
     const parts = sid.split("_");
     const rawId = parts.slice(1).join("_");
     setMessages([]);
     setSessionId(rawId);
+    if (isMobile) setSidebarOpen(false);
   };
 
   const deleteSession = async (sid: string, e: React.MouseEvent) => {
@@ -196,9 +205,9 @@ export default function Chat() {
       {showAuthModal && <AuthModal onClose={() => setShowAuthModal(false)} />}
       <InstallPrompt onDismiss={() => {}} />
 
-      {/* Sidebar */}
-      <div className={`${sidebarOpen ? "w-64" : "w-0"} transition-all duration-300 bg-white dark:bg-black border-r border-gray-200 dark:border-zinc-800 flex flex-col overflow-hidden flex-shrink-0`}>
-        <div className="p-3">
+      {/* Sidebar - hidden by default on mobile */}
+      <div className={`fixed inset-y-0 left-0 z-30 bg-white dark:bg-black border-r border-gray-200 dark:border-zinc-800 flex flex-col w-64 overflow-hidden transition-all duration-300 transform ${sidebarOpen ? "translate-x-0" : "-translate-x-full"} sm:relative sm:translate-x-0 sm:static sm:z-auto sm:border-r-0 sm:flex-col sm:inset-0 sm:z-0`}>
+        <div className="p-3 sm:p-4">
           <button
             onClick={startNewChat}
             className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border border-gray-200 dark:border-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-900 transition-colors"
@@ -267,13 +276,21 @@ export default function Chat() {
         )}
       </div>
 
+      {/* Sidebar overlay on mobile */}
+      {sidebarOpen && isMobile && (
+        <div
+          className="fixed inset-0 bg-black/40 z-20 sm:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
       {/* Main area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 border-b border-gray-200 dark:border-zinc-800 flex items-center justify-between px-4 flex-shrink-0">
+      <div className="flex-1 flex flex-col min-w-0 sm:ml-0">
+        <header className="h-14 border-b border-gray-200 dark:border-zinc-800 flex items-center justify-between px-4 flex-shrink-0 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-2 hover:bg-gray-100 dark:hover:bg-zinc-900 rounded-lg transition-colors"
+              className="p-2 hover:bg-gray-100 dark:hover:bg-zinc-900 rounded-lg transition-colors sm:hidden"
             >
               {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -295,16 +312,27 @@ export default function Chat() {
         </header>
 
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 sm:py-8">
           {messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center px-4">
-              <div className="w-16 h-16 bg-black dark:bg-white rounded-xl flex items-center justify-center mb-6">
-                <div className="w-8 h-8 border-2 border-white dark:border-black rounded-full" />
+            <div className="h-full flex flex-col items-center justify-center px-6 text-center">
+              <div className="w-20 h-20 bg-black dark:bg-white rounded-2xl flex items-center justify-center mb-8">
+                <div className="w-10 h-10 border-2 border-white dark:border-black rounded-full" />
               </div>
-              <h2 className="text-2xl font-semibold mb-2">How can I help you today?</h2>
-              <p className="text-gray-600 dark:text-zinc-400 text-center max-w-md">
-                Ask me anything or let me help with your research
-              </p>
+              {user ? (
+                <>
+                  <h2 className="text-2xl font-semibold mb-2">Welcome back, {user.name}!</h2>
+                  <p className="text-gray-600 dark:text-zinc-400 text-center max-w-md">
+                    Ask me anything or let me help with your research
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h2 className="text-2xl font-semibold mb-2">How can I help you today?</h2>
+                  <p className="text-gray-600 dark:text-zinc-400 text-center max-w-md">
+                    Sign in to start your conversation and save your history
+                  </p>
+                </>
+              )}
             </div>
           ) : (
             <div className="max-w-3xl mx-auto px-4 py-8 space-y-8">
@@ -358,7 +386,7 @@ export default function Chat() {
 
         {/* Input */}
         <div className="border-t border-gray-200 dark:border-zinc-800 bg-white dark:bg-black flex-shrink-0">
-          <div className="max-w-3xl mx-auto px-4 py-4">
+          <div className="max-w-3xl mx-auto px-4 py-4 sm:px-6">
             <form onSubmit={handleSendMessage} className="relative">
               <textarea
                 ref={textareaRef}
